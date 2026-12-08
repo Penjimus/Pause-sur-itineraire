@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pauses sur la route</title>
+<meta name="claude:search" content="Planificateur de pauses pour longs trajets en voiture. On saisit un départ, une arrivée et une heure, et la page calcule l'itinéraire puis place une pause toutes les deux heures environ sur des aires avec station-service et supérette. Carte, ruban horaire et liste des étapes exportable en GPX, Google Maps ou Waze.">
+<meta name="theme-color" content="#0b4ea2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pauses">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE everyday, travel tool, calm and clear
+   IDEA a French motorway sign panel and a printed road-trip timetable
+   PICTURE the drive as a ribbon of blue driving blocks and yellow pause blocks, plus the map
+   COLOUR motorway blue ground band, white, ink, signal yellow for pauses
+   TYPE Barlow Condensed for signage, Barlow for text
+   LAYOUT blue sign band with the form; below, figures + ribbon full width, then list beside map; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d131c);--ink:light-dark(#10151c,#e9eef5);--mut:light-dark(#566170,#9aa7b8);--line:light-dark(#dde3ea,#253041);--blue:#0b4ea2;--blue2:light-dark(#e8f0fb,#14243a);--yel:#ffc400;--yel2:light-dark(#fff6d6,#3a3010);--red:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,44px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--blue);color:#fff}
+h1{font:700 clamp(34px,5vw,50px)/1.05 "Barlow Condensed",sans-serif;letter-spacing:-.01em;margin:0 0 4px}
+header p{margin:0 0 20px;color:#d6e4f7;max-width:62ch}
+form{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px;align-items:end}
+.f{position:relative;display:flex;flex-direction:column;gap:4px}
+label{font-size:14px;font-weight:600;color:#d6e4f7}
+input,select{font:16px Barlow,sans-serif;height:46px;padding:0 12px;border:2px solid transparent;border-radius:6px;background:#fff;color:#10151c;width:100%}
+input:focus,select:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--yel);outline-offset:1px}
+.swap{height:46px;width:46px;border:2px solid #ffffff66;background:transparent;color:#fff;border-radius:6px;cursor:pointer;font-size:20px}
+.opts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.opts .f{flex:1 1 150px}
+.chk{flex-direction:row;align-items:center;gap:8px;height:46px;flex:0 0 auto!important}
+.chk input{width:22px;height:22px}
+.go{height:46px;padding:0 26px;border:0;border-radius:6px;background:var(--yel);color:#10151c;font:700 20px "Barlow Condensed",sans-serif;cursor:pointer;flex:0 0 auto}
+.go:disabled{opacity:.6;cursor:wait}
+.sug{position:absolute;top:100%;left:0;right:0;z-index:1000;margin:4px 0 0;padding:4px 0;list-style:none;background:#fff;color:#10151c;border-radius:6px;box-shadow:0 6px 20px #0004;max-height:260px;overflow:auto}
+.sug li{padding:9px 12px;cursor:pointer}.sug li:hover,.sug li:focus{background:#e8f0fb;outline:0}
+#status{min-height:24px;margin:14px 0 0;color:#fff;font-weight:500}#status.err{color:#ffd0cc}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:2px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.figs div{background:var(--bg);padding:12px 16px}
+.figs b{display:block;font:700 clamp(26px,3.4vw,36px)/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.figs span{color:var(--mut);font-size:14px}
+.rib{position:relative;height:96px;margin:22px 0 6px}.rib svg{position:absolute;inset:0;width:100%;height:100%}
+.rib text{font:600 14px Barlow,sans-serif;fill:var(--ink)}
+.main{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:28px;margin-top:22px;align-items:start}
+#map{height:min(78vh,720px);border-radius:8px;border:1px solid var(--line);position:sticky;top:16px}
+ol{list-style:none;margin:0;padding:0}
+.stop{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:14px;padding:14px 0;border-top:1px solid var(--line)}
+.stop:first-child{border-top:0}
+.stop time{font:700 26px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.stop time small{display:block;font:500 13px Barlow,sans-serif;color:var(--mut)}
+.stop h3{margin:0;font:700 21px/1.2 "Barlow Condensed",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--yel);color:#10151c;font-size:16px;flex:none}
+.end .num,.start .num{background:var(--blue);color:#fff}
+.meta{margin:2px 0 6px;color:var(--mut);font-size:15px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.tags span{font-size:13px;font-weight:600;padding:2px 8px;border-radius:4px;background:var(--blue2);color:var(--ink)}
+.tags .y{background:var(--yel2)}.tags .w{color:var(--red);background:transparent;border:1px solid currentColor}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+.acts a,.acts button,.bar a,.bar button{font:600 14px Barlow,sans-serif;min-height:36px;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-decoration:none;cursor:pointer;display:inline-flex;align-items:center}
+.acts a:hover,.acts button:hover,.bar a:hover,.bar button:hover{border-color:var(--blue)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0;padding-top:16px;border-top:2px solid var(--ink)}
+.bar .pri{background:var(--blue);color:#fff;border-color:var(--blue)}
+.empty{padding:28px;border:2px dashed var(--line);border-radius:8px;color:var(--mut)}
+.empty b{color:var(--ink)}
+.pin{background:none;border:0}.pin div{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 15px Barlow,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px #0006}
+.note{font-size:14px;color:var(--mut);margin-top:28px}
+#out[hidden]{display:none}
+@media(max-width:820px){form{grid-template-columns:minmax(0,1fr) auto}.swap{grid-row:1/3;grid-column:2;align-self:center}.f.dep{grid-column:1/-1}.main{grid-template-columns:minmax(0,1fr)}#map{position:relative;top:0;height:60vh;order:-1}}
+@media(max-width:600px){.stop{grid-template-columns:3.8em minmax(0,1fr);gap:10px}.stop time{font-size:22px}.go{flex:1 1 100%!important}#map{height:55vh}}
+@media(pointer:coarse),(max-width:600px){.acts a,.acts button,.bar a,.bar button{min-height:44px;padding:8px 14px}.sug li{padding:12px}}
+.maphint{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:500;background:#10151cd9;color:#fff;font-size:14px;padding:6px 12px;border-radius:20px;pointer-events:none;white-space:nowrap}
+@media(prefers-reduced-motion:no-preference){.rib rect{transition:opacity .3s}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>Pauses sur la route</h1>
+<p>Une pause toutes les deux heures environ, de préférence sur une aire avec station-service et supérette.</p>
+<form id="frm" autocomplete="off">
+ <div class="f"><label for="from">Départ</label><input id="from" placeholder="Ville ou adresse" required><ul class="sug" id="from-s" hidden></ul></div>
+ <button type="button" class="swap" id="swap" title="Inverser départ et arrivée" aria-label="Inverser départ et arrivée">⇄</button>
+ <div class="f"><label for="to">Arrivée</label><input id="to" placeholder="Ville ou adresse" required><ul class="sug" id="to-s" hidden></ul></div>
+ <div class="f dep"><label for="dep">Heure de départ</label><input id="dep" type="datetime-local"></div>
+ <div class="opts">
+  <div class="f"><label for="iv">Pause toutes les</label><select id="iv"><option value="90">1 h 30</option><option value="105">1 h 45</option><option value="120" selected>2 h</option><option value="150">2 h 30</option></select></div>
+  <div class="f"><label for="pd">Durée d'une pause</label><select id="pd"><option value="10">10 min</option><option value="15">15 min</option><option value="20" selected>20 min</option><option value="30">30 min</option></select></div>
+  <div class="f"><label for="md">Pause repas</label><select id="md"><option value="30">30 min</option><option value="45" selected>45 min</option><option value="60">1 h</option></select></div>
+  <div class="f"><label for="fac">Circulation</label><select id="fac"><option value="1" selected>Normale</option><option value="1.15">Chargée (+15 %)</option><option value="1.3">Très chargée (+30 %)</option></select></div>
+  <label class="f chk"><input type="checkbox" id="meals" checked> Repas à midi et le soir</label>
+  <button class="go" id="go">Calculer</button>
+ </div>
+</form>
+<p id="status" role="status"></p>
+</div></header>
+
+<main class="band"><div class="wrap">
+ <div id="empty" class="empty"><b>Indique ton départ et ton arrivée</b>, puis lance le calcul. L'application place une pause dès que tu approches de la durée choisie, en cherchant d'abord une station d'autoroute avec boutique alimentaire, puis une station avec supérette juste au bord de ta route. Chaque aire est vérifiée : celles situées de l'autre côté de l'autoroute sont écartées. Les heures de midi (11 h 45–14 h) et du soir (18 h 45–21 h) deviennent des pauses repas.</div>
+ <div id="out" hidden>
+  <div class="figs" id="figs"></div>
+  <div class="rib" id="rib"><svg id="ribsvg" aria-label="Ruban horaire du trajet"></svg></div>
+  <div class="main">
+   <div><ol id="list"></ol>
+    <div class="bar">
+     <button class="pri" id="bGpx">Télécharger le GPX</button>
+     <a id="bGm" target="_blank" rel="noopener">Ouvrir dans Google Maps</a>
+     <button id="bTxt">Copier la liste</button>
+    </div>
+    <p class="note" id="gmnote"></p>
+   </div>
+   <div id="map"></div>
+  </div>
+ </div>
+ <p class="note">Temps estimés sans trafic en temps réel. Itinéraire : OSRM. Stations : données publiques « prix des carburants » (data.economie.gouv.fr, Licence Ouverte 2.0), et OpenStreetMap hors de France. Carte © contributeurs OpenStreetMap. Recherche d'adresses : Photon. Ces services publics sont gratuits : merci de ne pas lancer des dizaines de calculs d'affilée.</p>
+</div></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const OVP=['https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+let ovpOk=0;
+const tfetch=(u,o={},ms=10000)=>{const c=new AbortController(),tm=setTimeout(()=>c.abort(),ms);return fetch(u,{...o,signal:c.signal}).finally(()=>clearTimeout(tm))};
+const S={from:null,to:null,route:null,pois:[],cov:[],pauses:[],opt:null};
+let map=null,layer=null;
+const MIN=60;
+
+function status(t,err){const el=$('#status');el.textContent=t||'';el.className=err?'err':''}
+function hm(s){const m=Math.round(s/60),h=Math.floor(m/60),r=m%60;return h?`${h} h ${String(r).padStart(2,'0')}`:`${r} min`}
+function clk(d){const t=d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});const days=Math.round((new Date(d).setHours(0,0,0,0)-new Date(S.opt.dep).setHours(0,0,0,0))/864e5);return {t,day:days>0?`J+${days}`:''}}
+function dist(a,b){const k=Math.cos(a.lat*Math.PI/180);return Math.hypot((a.lon-b.lon)*k,a.lat-b.lat)*111320}
+
+/* ---------- adresse ---------- */
+async function photon(q){
+ const r=await tfetch('https://photon.komoot.io/api/?limit=6&lang=fr&q='+encodeURIComponent(q),{},6000);
+ if(!r.ok)throw Error('Recherche d\'adresse indisponible');
+ const j=await r.json();
+ return j.features.map(f=>{const p=f.properties;const parts=[];for(const x of [p.housenumber&&p.street?p.housenumber+' '+p.street:p.street,p.name,p.postcode,p.city||p.county,p.country&&p.country!=='France'?p.country:''])if(x&&!parts.includes(x))parts.push(x);return{lon:f.geometry.coordinates[0],lat:f.geometry.coordinates[1],label:parts.join(', ')}});
+}
+function ac(id){
+ const inp=$('#'+id),ul=$('#'+id+'-s');let tm,seq=0;
+ inp.addEventListener('input',()=>{S[id]=null;clearTimeout(tm);const q=inp.value.trim();if(q.length<3){ul.hidden=true;return}
+  tm=setTimeout(async()=>{const my=++seq;try{const res=await photon(q);if(my!==seq)return;ul._res=res;ul.innerHTML=res.map((r,i)=>`<li data-i="${i}" tabindex="0">${esc(r.label)}</li>`).join('');ul.hidden=!res.length}catch(e){}},300)});
+ const pick=li=>{const r=ul._res[+li.dataset.i];S[id]=r;inp.value=r.label;ul.hidden=true};
+ ul.addEventListener('mousedown',e=>{const li=e.target.closest('li');if(li){e.preventDefault();pick(li)}});
+ ul.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('li')){e.preventDefault();pick(e.target)}});
+ inp.addEventListener('keydown',e=>{if(e.key==='ArrowDown'&&!ul.hidden){e.preventDefault();ul.querySelector('li')?.focus()}});
+ inp.addEventListener('blur',()=>setTimeout(()=>{if(!ul.contains(document.activeElement))ul.hidden=true},150));
+}
+async function nominatim(q){
+ const r=await tfetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q='+encodeURIComponent(q),{},10000);
+ if(!r.ok)throw Error('Recherche d\'adresse indisponible');
+ return(await r.json()).map(x=>({lat:+x.lat,lon:+x.lon,label:x.display_name.split(', ').slice(0,3).join(', ')}));
+}
+async function resolve(id){if(S[id]&&S[id].label===$('#'+id).value.trim())return S[id];const q=$('#'+id).value.trim();let r=[];try{r=await photon(q)}catch(e){}if(!r.length)r=await nominatim(q);if(!r.length)throw Error(`Adresse introuvable : « ${q} »`);S[id]=r[0];$('#'+id).value=r[0].label;return r[0]}
+
+/* ---------- itinéraire ---------- */
+async function getRoute(a,b,fac){
+ const r=await tfetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&annotations=duration,distance`);
+ const j=await r.json();if(j.code!=='Ok')throw Error('Itinéraire introuvable entre ces deux points');
+ const rt=j.routes[0],an=rt.legs[0].annotation,T=[0],D=[0];
+ for(let i=0;i<an.duration.length;i++){T.push(T[i]+an.duration[i]*fac);D.push(D[i]+an.distance[i])}
+ return{c:rt.geometry.coordinates,T,D,total:T[T.length-1],dist:D[D.length-1]};
+}
+function idx(t){const T=S.route.T;let lo=0,hi=T.length-1;while(lo<hi){const m=(lo+hi)>>1;if(T[m]<t)lo=m+1;else hi=m}return lo}
+function proj(p,i0,i1){
+ const R=S.route,k=Math.cos(p.lat*Math.PI/180);let best=1e18,bj=i0,bt=0,cr=0;
+ for(let j=Math.max(0,i0);j<Math.min(i1,R.c.length-1);j++){
+  const[ax,ay]=R.c[j],[bx,by]=R.c[j+1];const dx=(bx-ax)*k,dy=by-ay,px=(p.lon-ax)*k,py=p.lat-ay,L=dx*dx+dy*dy;
+  let t=L?(px*dx+py*dy)/L:0;t=Math.max(0,Math.min(1,t));const ex=px-t*dx,ey=py-t*dy,d=ex*ex+ey*ey;
+  if(d<best){best=d;bj=j;bt=t;cr=dx*py-dy*px}}
+ if(R.c[bj+1]){p.plon=R.c[bj][0]+bt*(R.c[bj+1][0]-R.c[bj][0]);p.plat=R.c[bj][1]+bt*(R.c[bj+1][1]-R.c[bj][1])}else{p.plon=R.c[bj][0];p.plat=R.c[bj][1]}
+ p.off=Math.sqrt(best)*111320;p.t=R.T[bj]+bt*(R.T[bj+1]-R.T[bj]);p.km=(R.D[bj]+bt*(R.D[bj+1]-R.D[bj]))/1000;p.right=cr<0;
+}
+
+/* ---------- aires (Overpass) ---------- */
+async function overpass(q){let last;
+ for(let n=0;n<OVP.length;n++){const k=(ovpOk+n)%OVP.length;
+  try{const r=await tfetch(OVP[k],{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}},70000);
+   const tx=await r.text();let j=null;try{j=JSON.parse(tx)}catch(e){}
+   if(r.ok&&j&&Array.isArray(j.elements)&&!/error/i.test(j.remark||'')){ovpOk=k;return j.elements}
+   last=Error('serveur '+(n+1)+' : '+(j?.error||j?.remark||r.status))}catch(e){last=e}}throw Error('Recherche des aires indisponible pour le moment ('+(last?.message||'')+')')}
+async function ensure(t0,t1){
+ const R=S.route;t0=Math.max(0,t0);t1=Math.min(R.total,t1);
+ if(S.cov.some(([a,b])=>a<=t0&&b>=t1))return;
+ const i0=idx(t0),i1=idx(t1),boxes=[];let b=null;
+ for(let i=i0;i<=i1;i++){const[lon,lat]=R.c[i];
+  if(!b)b={s:lat,n:lat,w:lon,e:lon,d:R.D[i]};
+  b.s=Math.min(b.s,lat);b.n=Math.max(b.n,lat);b.w=Math.min(b.w,lon);b.e=Math.max(b.e,lon);
+  if(R.D[i]-b.d>=12000||i===i1){boxes.push(b);b=i<i1?{s:lat,n:lat,w:lon,e:lon,d:R.D[i]}:null}}
+ const f=x=>x.toFixed(4),box=pl=>boxes.map(b=>{const po=pl/Math.cos(b.s*Math.PI/180);return[f(b.s-pl),f(b.w-po),f(b.n+pl),f(b.e+po)]});
+ const seen=new Set(S.pois.map(p=>p.id)),add=p=>{if(seen.has(p.id))return;seen.add(p.id);proj(p,i0-30,i1+30);S.pois.push(p)};
+ // 1) Stations françaises (données publiques prix-carburants : autoroute, boutique, services, prix)
+ let n=0;
+ try{
+  const where=box(.03).map(b=>`in_bbox(geom,${b.join(',')})`).join(' OR ');
+  const u='https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json?select='+encodeURIComponent('id,geom,pop,adresse,ville,services_service,gazole_prix,e10_prix,sp95_prix,sp98_prix')+'&where='+encodeURIComponent(where);
+  const r=await tfetch(u,{},20000);if(!r.ok)throw Error(r.status);
+  for(const e of await r.json()){if(!e.geom)continue;n++;add({id:'fr'+e.id,lat:e.geom.lat,lon:e.geom.lon,tags:{},gov:{pop:e.pop,adr:e.adresse||'',ville:e.ville||'',svc:e.services_service||[],prix:{Gazole:e.gazole_prix,E10:e.e10_prix,SP95:e.sp95_prix,SP98:e.sp98_prix}}})}
+ }catch(e){}
+ // 2) Hors de France ou données absentes : OpenStreetMap (Overpass), en secours
+ if(!n){
+  try{const st=box(.0075).map(b=>{const x=b.join(',');return`nwr["amenity"="fuel"](${x});nwr["highway"~"^(services|rest_area)$"](${x});nwr["shop"="convenience"](${x});`}).join('');
+   const els=await overpass(`[out:json][timeout:60];(${st});out center tags;`);
+   for(const e of els){const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat!=null)add({id:e.type+e.id,lat,lon,tags:e.tags||{}})}
+  }catch(e){status(e.message+' : pause placée sans aire.',true)}
+ }
+ S.cov.push([t0,t1]);
+}
+const has=(p,s)=>!!p.gov?.svc.some(x=>x.startsWith(s));
+const norm=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const tc=s=>s.split(', ').map(tc1).join(', ');
+const tc1=s=>s===s.toUpperCase()||s===s.toLowerCase()?s.toLowerCase().replace(/(^|[\s\-'(])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()).replace(/\b(De|Du|Des|La|Le|Les|Sur|Sous|En|Et)\b/g,w=>w.toLowerCase()).replace(/^./,c=>c.toUpperCase()):s;
+// « sens Lyon-Paris », « direction Paris » : le dernier lieu cité est la direction de la chaussée
+function way(adr){
+ const m=norm(adr).match(/(?:sens|direction|vers)\s+(.+)$/);if(!m)return null;
+ const words=m[1].split(/[^a-z]+/).filter(w=>w.length>2),first=l=>norm(l.split(',')[0]).split(/[^a-z]+/).filter(w=>w.length>2);
+ const fw=first(S.from.label),tw=first(S.to.label);if(!words.length)return null;
+ const last=words[words.length-1];
+ if(fw.includes(last))return'wrong';
+ if(tw.includes(last))return'ok';
+ if(last==='province')return fw.includes('paris')?'ok':tw.includes('paris')?'wrong':null;
+ return null;
+}
+const wrongWay=adr=>way(adr)==='wrong';
+function cands(t0,t1,tg){
+ // station d'autoroute mal géolocalisée mais dont le sens correspond : replacée sur le tracé
+ const fix=p=>p.gov&&p.gov.pop==='A'&&p.off>900&&p.off<=5000&&way(p.gov.adr)==='ok'?{...p,lat:p.plat,lon:p.plon,off:0,snapped:true}:p;
+ const P=S.pois.filter(p=>p.t>=t0&&p.t<=t1).map(fix).filter(p=>p.off<=(p.gov?(p.gov.pop==='A'?900:350):p.tags.highway?700:350));
+ const aires=P.filter(p=>p.tags.highway==='services'),rests=P.filter(p=>p.tags.highway==='rest_area'),fuels=P.filter(p=>p.tags.amenity==='fuel'),shops=P.filter(p=>p.tags.shop==='convenience');
+ const out=[];
+ for(const g of P.filter(p=>p.gov&&!/r[ée]serv|membres|costco/i.test(p.gov.adr))){const A=g.gov.pop==='A';out.push({p:g,kind:'fuel',aire:A?{tags:{}}:null,shop:has(g,'Boutique alimentaire'),detour:!A&&g.off>120,wrong:A&&wrongWay(g.gov.adr)})}
+ for(const f of fuels){const a=aires.find(x=>dist(x,f)<500)||rests.find(x=>dist(x,f)<350);out.push({p:f,kind:'fuel',aire:a||null,shop:!!f.tags.shop||shops.some(s=>dist(s,f)<150),detour:!a&&f.off>90})}
+ for(const a of aires)if(!fuels.some(f=>dist(a,f)<500))out.push({p:a,kind:'services',aire:a,shop:false});
+ for(const a of rests)if(!fuels.some(f=>dist(a,f)<350))out.push({p:a,kind:'rest',aire:a,shop:false});
+ for(const c of out){const f=c.p;let s=c.kind==='fuel'?(c.aire?100:55):c.kind==='services'?75:15;
+  if(c.shop)s+=15;if(has(f,'Toilettes'))s+=5;if(has(f,'Restauration'))s+=4;
+  if(!f.gov)s+=f.right?12:-12;if(c.detour)s-=30;if(c.wrong)s-=60;s-=f.off/(f.gov?150:60);const dm=(f.t-tg)/MIN;s-=dm>0?dm*2.5:-dm*.7;c.score=s}
+ out.sort((a,b)=>b.score-a.score);
+ const res=[];for(const c of out){if(res.some(r=>dist(r.p,c.p)<150))continue;res.push(c);if(res.length>=6)break}
+ return res;
+}
+function label(c){
+ if(c.kind==='none')return{name:'Pause à trouver sur place',brand:''};
+ const g=c.p.gov;
+ if(g){const v=tc(g.ville),road=(g.adr.match(/\bA\s?\d+/i)||[''])[0].replace(/\s/,'').toUpperCase();
+  if(g.pop==='A')return{name:/aire/i.test(g.adr)?tc(g.adr).replace(/\ba(\d+)/gi,'A$1'):`Aire de services ${road?road+' ':''}(${v})`,brand:''};
+  return{name:`Station ${g.adr?tc(g.adr)+', ':''}${v}`,brand:''}}
+ const f=c.p.tags,a=c.aire?.tags||{},brand=f.brand||f.operator||'';
+ const name=c.kind==='fuel'?(a.name||f.name||brand||'Station-service'):(a.name||(c.kind==='rest'?'Aire de repos':'Aire de services'));
+ return{name,brand:c.kind==='fuel'&&brand&&!name.toLowerCase().includes(brand.toLowerCase())?brand:''};
+}
+
+/* ---------- planification ---------- */
+/* Sens de circulation : on demande à l'itinéraire de passer par la station.
+   Station du bon côté : détour d'une ou deux minutes. Côté opposé : il faut aller
+   jusqu'à la sortie suivante et faire demi-tour, soit bien plus de 6 minutes. */
+const osrm=async path=>{const r=await tfetch('https://router.project-osrm.org/'+path,{},10000);const j=await r.json();if(j.code!=='Ok')throw Error(j.code);return j};
+async function side(c){
+ const p=c.p;if(p.side)return p.side;
+ const motorway=p.gov?p.gov.pop==='A':!!c.aire;
+ if(p.snapped)return p.side='ok';
+ const R=S.route,iA=idx(Math.max(0,p.t-300)),iB=idx(Math.min(R.total,p.t+300));
+ if(iB<=iA)return p.side='unsure';
+ const A=R.c[iA],B=R.c[iB],base=(R.T[iB]-R.T[iA])/S.opt.fac;
+ const test=async(lon,lat)=>{const j=await osrm(`route/v1/driving/${A[0]},${A[1]};${lon},${lat};${B[0]},${B[1]}?overview=false`);return{extra:(j.routes[0].duration-base)/60,snap:j.waypoints[1].distance,name:j.waypoints[1].name,main:j.waypoints[0].name}};
+ try{
+  let t=await test(p.lon,p.lat);
+  // Point accroché à la voie principale elle-même : on cherche plutôt la bretelle de l'aire
+  if(motorway&&t.extra<=6&&t.name&&t.name===t.main){
+   const nr=await osrm(`nearest/v1/driving/${p.lon},${p.lat}?number=6`);
+   const alt=nr.waypoints.find(w=>w.name!==t.main&&w.distance<300);
+   if(!alt){p.extra=t.extra;return p.side='unsure'}
+   t=await test(alt.location[0],alt.location[1]);
+  }
+  p.extra=t.extra;
+  // Autoroute : au-delà de 6 min, c'est l'autre côté. Ailleurs : au-delà de 8 min, détour trop long.
+  if(motorway)return p.side=t.extra>6?'wrong':t.extra<=3.5&&t.snap<300?'ok':'unsure';
+  return p.side=t.extra>8?'far':t.extra<=4.5&&t.snap<300?'ok':'unsure';
+ }catch(e){return p.side='unsure'}
+}
+async function pickBest(cs){
+ let fb=-1;
+ for(let k=0;k<Math.min(cs.length,10);k++){
+  if(cs[k].wrong&&k<cs.length-1&&!cs.slice(k+1).every(c=>c.wrong))continue;
+  const v=await side(cs[k]);
+  if(v==='ok')return k;
+  if(v==='unsure'&&fb<0)fb=k;
+ }
+ return fb;
+}
+async function plan(keep){
+ const o=S.opt,R=S.route,P=keep.slice();let last=P.length?P[P.length-1].t:0;
+ while(R.total-last>o.iv+15*MIN){
+  const tg=last+o.iv;
+  status(`Recherche d'une aire autour de ${hm(tg)} de route (pause ${P.length+1})…`);
+  await ensure(tg-75*MIN,tg+20*MIN);
+  let pk=null;
+  for(const[a,b]of[[40,5],[75,20]]){
+   const cs=cands(tg-a*MIN,tg+b*MIN,tg).filter(c=>c.p.t>last+30*MIN);if(!cs.length)continue;
+   status(`Vérification du sens de circulation (pause ${P.length+1})…`);
+   const k=await pickBest(cs);if(k>=0){pk={...cs[k],t:cs[k].p.t,alts:cs,ai:k};break}
+  }
+  if(!pk){const i=idx(tg);pk={kind:'none',p:{lat:R.c[i][1],lon:R.c[i][0],t:tg,km:R.D[i]/1000,tags:{},right:true},t:tg,alts:[],ai:0}}
+  P.push(pk);last=pk.t;
+ }
+ S.pauses=P;times();render();status('');
+}
+function times(){
+ const o=S.opt,done={};let extra=0;
+ for(const p of S.pauses){const d=new Date(o.dep.getTime()+(p.t+extra)*1000),h=d.getHours()+d.getMinutes()/60,slot=h>=11.75&&h<14?'midi':h>=18.75&&h<21?'soir':null,key=d.toDateString()+slot;
+  p.arr=d;p.meal=!!(o.meals&&slot&&!done[key]);if(p.meal)done[key]=1;p.dur=(p.meal?o.md:o.pd)*MIN;extra+=p.dur}
+ S.extra=extra;S.arrive=new Date(o.dep.getTime()+(S.route.total+extra)*1000);
+}
+
+/* ---------- affichage ---------- */
+const gm=p=>`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
+const wz=p=>`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`;
+function render(){
+ const R=S.route,o=S.opt,P=S.pauses;
+ $('#empty').hidden=true;$('#out').hidden=false;
+ const a=clk(S.arrive);
+ $('#figs').innerHTML=[[Math.round(R.dist/1000)+' km','Distance'],[hm(R.total),'De conduite'],[P.length+(P.length>1?' pauses':' pause'),hm(S.extra)+' d\'arrêt au total'],[(a.day?a.day+' ':'')+a.t,'Arrivée estimée']].map(([b,s])=>`<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+ const d0=clk(o.dep);let prevT=0;
+ const rows=[`<li class="stop start"><time>${d0.t}</time><div><h3><span class="num">D</span>Départ</h3><p class="meta">${esc(S.from.label)}</p></div></li>`];
+ P.forEach((p,i)=>{const L=label(p),c=clk(p.arr),tags=[];
+  if(p.kind==='fuel')tags.push('<span>Station-service</span>');
+  if(p.shop)tags.push('<span>Supérette</span>');
+  if(p.aire&&p.kind!=='rest')tags.push(p.p.gov?'<span>Sur l\'autoroute</span>':'<span>Aire de services</span>');
+  if(has(p.p,'Toilettes'))tags.push('<span>Toilettes</span>');
+  if(has(p.p,'Restauration sur place'))tags.push('<span>Restauration</span>');
+  else if(has(p.p,'Restauration'))tags.push('<span>Snack à emporter</span>');
+  if(p.p.gov)for(const[k,v]of Object.entries(p.p.gov.prix))if(v&&(k==='Gazole'||k==='E10'))tags.push(`<span>${k} ${v.toFixed(3).replace('.',',')} €</span>`);
+  if(p.kind==='services')tags.push('<span class="w">Station non confirmée</span>');
+  if(p.kind==='rest')tags.push('<span class="w">Aire de repos sans station</span>');
+  if(p.kind==='none')tags.push('<span class="w">Aucune aire trouvée dans ce créneau</span>');
+  if(p.meal)tags.push('<span class="y">Pause repas</span>');
+  if(p.kind!=='none'&&!p.p.gov&&!p.p.right)tags.push('<span class="w">Peut-être côté opposé</span>');
+  if(p.p.side==='ok')tags.push(p.p.gov?.pop==='A'||(!p.p.gov&&p.aire)?'<span>Dans ton sens ✓</span>':`<span>Détour ≈ ${Math.max(1,Math.round(p.p.extra))} min</span>`);
+  else if(p.p.side==='far')tags.push('<span class="w">Détour trop long</span>');
+  else if(p.p.side==='wrong')tags.push('<span class="w">Côté opposé de l\'autoroute</span>');
+  else if(p.p.side==='unsure'||p.wrong)tags.push('<span class="w">Sens à vérifier</span>');
+  if(p.p.snapped)tags.push('<span class="w">Position approximative</span>');
+  if(p.detour&&!p.p.side)tags.push('<span class="w">Peut nécessiter de sortir</span>');
+  rows.push(`<li class="stop"><time>${c.t}${c.day?`<small>${c.day}</small>`:''}</time><div><h3><span class="num">${i+1}</span>${esc(L.name)}${L.brand?` <small style="font:500 15px Barlow;color:var(--mut)">${esc(L.brand)}</small>`:''}</h3>
+  <p class="meta">km ${Math.round(p.p.km)} · après ${hm(p.t-prevT)} de conduite · arrêt ${hm(p.dur)}</p>
+  <p class="tags">${tags.join('')}</p>
+  <div class="acts">${p.alts.length>1?`<button data-alt="${i}">Autre aire (${p.ai+1}/${p.alts.length})</button>`:''}<a href="${gm(p.p)}" target="_blank" rel="noopener">Google Maps</a><a href="${wz(p.p)}" target="_blank" rel="noopener">Waze</a><button data-copy="${i}">Copier GPS</button></div></div></li>`);
+  prevT=p.t});
+ rows.push(`<li class="stop end"><time>${a.t}${a.day?`<small>${a.day}</small>`:''}</time><div><h3><span class="num">A</span>Arrivée</h3><p class="meta">${esc(S.to.label)} · ${hm(R.total-prevT)} de conduite depuis la dernière pause</p></div></li>`);
+ $('#list').innerHTML=rows.join('');
+ const pts=[S.from,...P.map(p=>p.p),S.to].map(p=>p.lat+','+p.lon);
+ const wp=pts.slice(1,-1).slice(0,9);
+ $('#bGm').href=`https://www.google.com/maps/dir/?api=1&origin=${pts[0]}&destination=${pts[pts.length-1]}&travelmode=driving${wp.length?'&waypoints='+encodeURIComponent(wp.join('|')):''}`;
+ $('#gmnote').textContent=P.length>9?'Google Maps n\'accepte que 9 étapes : seules les 9 premières pauses sont incluses.':'';
+ drawRib();drawMap();
+}
+function drawRib(){
+ const s=$('#ribsvg'),W=s.clientWidth,H=s.clientHeight;if(!W||!S.route)return;
+ const tot=S.route.total+S.extra,x=t=>12+(W-24)*t/tot,y=34,h=26;let out='',cur=0,ext=0,lastLx=-99;
+ const gap=W<520?60:52,lab=(xx,txt,anchor)=>{if(xx-lastLx<gap||xx>W-12-gap)return'';lastLx=xx;return`<text x="${xx}" y="${y+h+24}" text-anchor="${anchor}">${txt}</text>`};
+ out+=lab(12,clk(S.opt.dep).t,'start');
+ S.pauses.forEach((p,i)=>{const a=p.t+ext;out+=`<rect x="${x(cur)}" y="${y}" width="${Math.max(1,x(a)-x(cur))}" height="${h}" fill="var(--blue)"/>`;
+  out+=`<rect x="${x(a)}" y="${y-6}" width="${Math.max(6,x(a+p.dur)-x(a))}" height="${h+12}" rx="2" fill="var(--yel)"/>`;
+  out+=`<text x="${x(a+p.dur/2)}" y="${y-12}" text-anchor="middle">${i+1}${p.meal?' repas':''}</text>`;
+  out+=lab(x(a),clk(p.arr).t,'middle');cur=a+p.dur;ext+=p.dur});
+ out+=`<rect x="${x(cur)}" y="${y}" width="${Math.max(1,x(tot)-x(cur))}" height="${h}" fill="var(--blue)"/>`;
+ lastLx=-99;out+=`<text x="${W-12}" y="${y+h+24}" text-anchor="end">${clk(S.arrive).t}</text>`;
+ s.innerHTML=out;
+}
+const ribObs=new ResizeObserver(drawRib);ribObs.observe($('#rib'));
+function pin(txt,bg,fg){return L.divIcon({className:'pin',iconSize:[28,28],iconAnchor:[14,14],html:`<div style="background:${bg};color:${fg}">${txt}</div>`})}
+function drawMap(){
+ if(typeof L==='undefined'){$('#map').textContent='Carte indisponible (pas de connexion à la bibliothèque de cartes).';return}
+ if(!map){map=L.map('map',{scrollWheelZoom:true});const mapObs=new ResizeObserver(()=>map.invalidateSize());mapObs.observe($('#map'));
+  // Sur écran tactile, un doigt fait défiler la page ; on touche la carte pour la déplacer
+  if(matchMedia('(pointer:coarse)').matches){
+   const el=$('#map'),hint=document.createElement('div');hint.className='maphint';hint.textContent='Touchez la carte pour la déplacer';el.appendChild(hint);
+   map.dragging.disable();map.touchZoom.disable();
+   map.on('click',()=>{map.dragging.enable();map.touchZoom.enable();hint.hidden=true});
+   document.addEventListener('touchstart',e=>{if(!el.contains(e.target)&&map.dragging.enabled()){map.dragging.disable();map.touchZoom.disable();hint.hidden=false}},{passive:true});
+  }L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map)}
+ if(layer)layer.remove();layer=L.layerGroup().addTo(map);
+ const line=L.polyline(S.route.c.map(c=>[c[1],c[0]]),{color:'#0b4ea2',weight:5,opacity:.85}).addTo(layer);
+ L.marker([S.from.lat,S.from.lon],{icon:pin('D','#0b4ea2','#fff')}).bindPopup(esc(S.from.label)).addTo(layer);
+ L.marker([S.to.lat,S.to.lon],{icon:pin('A','#0b4ea2','#fff')}).bindPopup(esc(S.to.label)).addTo(layer);
+ S.pauses.forEach((p,i)=>L.marker([p.p.lat,p.p.lon],{icon:pin(i+1,'#ffc400','#10151c')}).bindPopup(`<b>${i+1}. ${esc(label(p).name)}</b><br>${clk(p.arr).t} · arrêt ${hm(p.dur)}`).addTo(layer));
+ setTimeout(()=>{map.invalidateSize();map.fitBounds(line.getBounds(),{padding:[24,24]})},50);
+}
+
+/* ---------- exports ---------- */
+function stops(){return[{lat:S.from.lat,lon:S.from.lon,name:'Départ - '+S.from.label},...S.pauses.map((p,i)=>({lat:p.p.lat,lon:p.p.lon,name:`Pause ${i+1} - ${label(p).name}`})),{lat:S.to.lat,lon:S.to.lon,name:'Arrivée - '+S.to.label}]}
+function gpx(){
+ const st=stops(),R=S.route,tr=[];let lastD=-1e9;
+ R.c.forEach((c,i)=>{if(R.D[i]-lastD>=60||i===R.c.length-1){tr.push(`<trkpt lat="${c[1]}" lon="${c[0]}"/>`);lastD=R.D[i]}});
+ const nm=esc(`${S.from.label} → ${S.to.label}`);
+ const x=`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Pauses sur la route" xmlns="http://www.topografix.com/GPX/1/1">\n${st.map(p=>`<wpt lat="${p.lat}" lon="${p.lon}"><name>${esc(p.name)}</name></wpt>`).join('\n')}\n<rte><name>${nm}</name>${st.map(p=>`<rtept lat="${p.lat}" lon="${p.lon}"><name>${esc(p.name)}</name></rtept>`).join('')}</rte>\n<trk><name>${nm}</name><trkseg>${tr.join('')}</trkseg></trk>\n</gpx>`;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/gpx+xml'}));
+ a.download='trajet-pauses.gpx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+}
+function txt(){
+ const l=[`${S.from.label} → ${S.to.label}`,`Départ ${clk(S.opt.dep).t}`];
+ S.pauses.forEach((p,i)=>{const c=clk(p.arr);l.push(`${i+1}. ${c.day?c.day+' ':''}${c.t} - ${label(p).name}${p.meal?' (repas)':''} - arrêt ${hm(p.dur)} - GPS ${p.p.lat.toFixed(5)}, ${p.p.lon.toFixed(5)}`)});
+ const a=clk(S.arrive);l.push(`Arrivée ${a.day?a.day+' ':''}${a.t}`);return l.join('\n');
+}
+async function copy(t,btn){const old=btn.textContent;try{await navigator.clipboard.writeText(t);btn.textContent='Copié'}catch(e){btn.textContent='Copie impossible'}setTimeout(()=>btn.textContent=old,1500)}
+
+/* ---------- formulaire ---------- */
+function save(){try{localStorage.setItem('pauses-route',JSON.stringify({from:S.from,to:S.to,iv:$('#iv').value,pd:$('#pd').value,md:$('#md').value,fac:$('#fac').value,meals:$('#meals').checked}))}catch(e){}}
+function load(){
+ const d=new Date();d.setHours(d.getHours()+1,0,0,0);const pad=n=>String(n).padStart(2,'0');
+ $('#dep').value=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
+ try{const s=JSON.parse(localStorage.getItem('pauses-route')||'null');if(!s)return;
+  for(const k of['from','to'])if(s[k]){S[k]=s[k];$('#'+k).value=s[k].label}
+  for(const k of['iv','pd','md','fac'])if(s[k]){const el=$('#'+k),def=el.value;el.value=s[k];if(!el.value)el.value=def}$('#meals').checked=s.meals!==false}catch(e){}
+}
+$('#swap').addEventListener('click',()=>{[S.from,S.to]=[S.to,S.from];const a=$('#from').value;$('#from').value=$('#to').value;$('#to').value=a});
+$('#frm').addEventListener('submit',async e=>{
+ e.preventDefault();const btn=$('#go');btn.disabled=true;
+ try{
+  status('Recherche des adresses…');const a=await resolve('from'),b=await resolve('to');
+  const dep=$('#dep').value?new Date($('#dep').value):new Date();
+  S.opt={dep,iv:+$('#iv').value*MIN,pd:+$('#pd').value,md:+$('#md').value,meals:$('#meals').checked,fac:+$('#fac').value};
+  status('Calcul de l\'itinéraire…');S.route=await getRoute(a,b,S.opt.fac);S.pois=[];S.cov=[];
+  save();await plan([]);
+  if(innerWidth<820)$('#out').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+ }catch(err){status(err.message||String(err),true)}
+ btn.disabled=false;
+});
+$('#list').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.copy!=null){const p=S.pauses[+b.dataset.copy].p;copy(`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`,b);return}
+ if(b.dataset.alt!=null){const i=+b.dataset.alt,p=S.pauses[i];b.disabled=true;b.textContent='Vérification du sens…';
+  let ai=p.ai;for(let n=1;n<p.alts.length;n++){const k=(p.ai+n)%p.alts.length;const v=await side(p.alts[k]);if(v!=='wrong'&&v!=='far'){ai=k;break}}
+  if(ai===p.ai){b.textContent='Aucune autre aire dans le bon sens';return}
+  const c=p.alts[ai];S.pauses[i]={...c,t:c.p.t,alts:p.alts,ai};
+  try{await plan(S.pauses.slice(0,i+1))}catch(err){status(err.message,true)}}
+});
+$('#bGpx').addEventListener('click',gpx);
+$('#bTxt').addEventListener('click',e=>copy(txt(),e.currentTarget));
+ac('from');ac('to');load();
+}
+</script>
+</body>
+</html>
