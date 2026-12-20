@@ -206,9 +206,9 @@ async function ensure(t0,t1){
  let n=0;
  try{
   const where=box(.03).map(b=>`in_bbox(geom,${b.join(',')})`).join(' OR ');
-  const u='https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json?select='+encodeURIComponent('id,geom,pop,adresse,ville,services_service,gazole_prix,e10_prix,sp95_prix,sp98_prix')+'&where='+encodeURIComponent(where);
+  const u='https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json?select='+encodeURIComponent('id,geom,pop,adresse,cp,ville,services_service,gazole_prix,e10_prix,sp95_prix,sp98_prix')+'&where='+encodeURIComponent(where);
   const r=await tfetch(u,{},20000);if(!r.ok)throw Error(r.status);
-  for(const e of await r.json()){if(!e.geom)continue;n++;add({id:'fr'+e.id,lat:e.geom.lat,lon:e.geom.lon,tags:{},gov:{pop:e.pop,adr:e.adresse||'',ville:e.ville||'',svc:e.services_service||[],prix:{Gazole:e.gazole_prix,E10:e.e10_prix,SP95:e.sp95_prix,SP98:e.sp98_prix}}})}
+  for(const e of await r.json()){if(!e.geom)continue;n++;add({id:'fr'+e.id,lat:e.geom.lat,lon:e.geom.lon,tags:{},gov:{pop:e.pop,adr:e.adresse||'',cp:e.cp||'',ville:e.ville||'',svc:e.services_service||[],prix:{Gazole:e.gazole_prix,E10:e.e10_prix,SP95:e.sp95_prix,SP98:e.sp98_prix}}})}
  }catch(e){}
  // 2) Hors de France ou données absentes : OpenStreetMap (Overpass), en secours
  if(!n){
@@ -316,7 +316,7 @@ async function plan(keep){
   if(!pk){const i=idx(tg);pk={kind:'none',p:{lat:R.c[i][1],lon:R.c[i][0],t:tg,km:R.D[i]/1000,tags:{},right:true},t:tg,alts:[],ai:0}}
   P.push(pk);last=pk.t;
  }
- S.pauses=P;times();render();status('');
+ S.pauses=P;times();render();status('');fillAddr();
 }
 function times(){
  const o=S.opt,done={};let extra=0;
@@ -357,7 +357,7 @@ function render(){
   rows.push(`<li class="stop"><time>${c.t}${c.day?`<small>${c.day}</small>`:''}</time><div><h3><span class="num">${i+1}</span>${esc(L.name)}${L.brand?` <small style="font:500 15px Barlow;color:var(--mut)">${esc(L.brand)}</small>`:''}</h3>
   <p class="meta">km ${Math.round(p.p.km)} · après ${hm(p.t-prevT)} de conduite · arrêt ${hm(p.dur)}</p>
   <p class="tags">${tags.join('')}</p>
-  <div class="acts">${p.alts.length>1?`<button data-alt="${i}">Autre aire (${p.ai+1}/${p.alts.length})</button>`:''}<a href="${gm(p.p)}" target="_blank" rel="noopener">Google Maps</a><a href="${wz(p.p)}" target="_blank" rel="noopener">Waze</a><button data-copy="${i}">Copier GPS</button></div></div></li>`);
+  <div class="acts">${p.alts.length>1?`<button data-alt="${i}">Autre aire (${p.ai+1}/${p.alts.length})</button>`:''}<a href="${gm(p.p)}" target="_blank" rel="noopener">Google Maps</a><a href="${wz(p.p)}" target="_blank" rel="noopener">Waze</a><button data-addr="${i}">Copier l'adresse</button><button data-copy="${i}">Copier GPS</button></div></div></li>`);
   prevT=p.t});
  rows.push(`<li class="stop end"><time>${a.t}${a.day?`<small>${a.day}</small>`:''}</time><div><h3><span class="num">A</span>Arrivée</h3><p class="meta">${esc(S.to.label)} · ${hm(R.total-prevT)} de conduite depuis la dernière pause</p></div></li>`);
  $('#list').innerHTML=rows.join('');
@@ -410,9 +410,33 @@ function gpx(){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/gpx+xml'}));
  a.download='trajet-pauses.gpx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
+/* Adresse à copier, pensée pour la recherche d'une application de navigation (Roole Map…) :
+   nom de l'aire nettoyé (sans « Autoroute A10 - » ni « sens Paris-province ») + code postal et commune. */
+function cleanAire(s){
+ s=tc(s).replace(/^(autoroute|aut\.?)\s*a\s?\d+\s*[-–,:]?\s*/i,'').replace(/^a\s?\d+\s*[-–,:]?\s*/i,'')
+  .replace(/\s*\(?\s*sens\b.*$/i,'').replace(/,\s*(autoroute|aut\.?)\b.*$/i,'').replace(/\s+/g,' ').trim();
+ return s.charAt(0).toUpperCase()+s.slice(1);
+}
+function addr(p){
+ const g=p.p.gov;
+ if(g){const v=tc(g.ville),cv=[g.cp,v].filter(Boolean).join(' ');
+  if(g.pop==='A'){const road=(g.adr.match(/\bA\s?\d+/i)||[''])[0].replace(/\s/,'').toUpperCase();
+   const nm=/aire/i.test(g.adr)?cleanAire(g.adr):`Aire de services${road?' '+road:''}`;return`${nm}, ${cv}`}
+  return g.adr?`${tc(g.adr)}, ${cv}`:cv}
+ return p.p.addr||label(p).name;
+}
+// Hors données publiques (OpenStreetMap, pause sans aire) : adresse retrouvée par géocodage inverse
+async function fillAddr(){
+ for(const p of S.pauses){if(p.p.gov||p.p.addr)continue;
+  try{const r=await tfetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=17&accept-language=fr&lat=${p.p.lat}&lon=${p.p.lon}`,{},8000);
+   const j=await r.json(),a=j.address||{};
+   const parts=[a.amenity||a.road,[a.postcode,a.village||a.town||a.city||a.municipality].filter(Boolean).join(' ')].filter(Boolean);
+   if(parts.length)p.p.addr=parts.join(', ')}catch(e){}
+  await new Promise(ok=>setTimeout(ok,1100))}
+}
 function txt(){
  const l=[`${S.from.label} → ${S.to.label}`,`Départ ${clk(S.opt.dep).t}`];
- S.pauses.forEach((p,i)=>{const c=clk(p.arr);l.push(`${i+1}. ${c.day?c.day+' ':''}${c.t} - ${label(p).name}${p.meal?' (repas)':''} - arrêt ${hm(p.dur)} - GPS ${p.p.lat.toFixed(5)}, ${p.p.lon.toFixed(5)}`)});
+ S.pauses.forEach((p,i)=>{const c=clk(p.arr);l.push(`${i+1}. ${c.day?c.day+' ':''}${c.t} - ${label(p).name}${p.meal?' (repas)':''} - arrêt ${hm(p.dur)}\n   Adresse : ${addr(p)}\n   GPS : ${p.p.lat.toFixed(5)}, ${p.p.lon.toFixed(5)}`)});
  const a=clk(S.arrive);l.push(`Arrivée ${a.day?a.day+' ':''}${a.t}`);return l.join('\n');
 }
 async function copy(t,btn){const old=btn.textContent;try{await navigator.clipboard.writeText(t);btn.textContent='Copié'}catch(e){btn.textContent='Copie impossible'}setTimeout(()=>btn.textContent=old,1500)}
@@ -441,6 +465,7 @@ $('#frm').addEventListener('submit',async e=>{
 });
 $('#list').addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.addr!=null){copy(addr(S.pauses[+b.dataset.addr]),b);return}
  if(b.dataset.copy!=null){const p=S.pauses[+b.dataset.copy].p;copy(`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`,b);return}
  if(b.dataset.alt!=null){const i=+b.dataset.alt,p=S.pauses[i];b.disabled=true;b.textContent='Vérification du sens…';
   let ai=p.ai;for(let n=1;n<p.alts.length;n++){const k=(p.ai+n)%p.alts.length;const v=await side(p.alts[k]);if(v!=='wrong'&&v!=='far'){ai=k;break}}
